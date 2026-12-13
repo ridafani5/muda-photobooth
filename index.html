@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MudaStudio Booth</title>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;800&family=Great+Vibes&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0}[hidden]{display:none!important}
@@ -38,14 +38,25 @@ canvas{touch-action:none}
 #sheet-a4{position:relative;aspect-ratio:210/297;border:1px solid #94a3b8;background:#fff;margin:12px 0}
 #sheet-a4 button{position:absolute;padding:0;border:1px dashed #94a3b8;border-radius:0;overflow:hidden;color:#94a3b8}
 #sheet-a4 img{width:100%;height:100%;object-fit:contain;display:block}
+.welcome{position:fixed;inset:0;background:#1f1720;color:#fff;cursor:pointer;display:grid;place-items:center;text-shadow:0 2px 18px #000a}
+.welcome video{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;border-radius:0}
+.welcome div{position:relative}.welcome h1{font:400 clamp(72px,14vw,190px) 'Great Vibes',cursive;letter-spacing:0}
+.shoot{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);grid-template-rows:minmax(0,1fr) auto;gap:16px;width:100%;height:100%}
+.shoot>canvas{grid-row:1/3;place-self:center}.shoot .stage{height:100%}
+.thumbs{display:flex;gap:10px;max-width:100%;overflow:auto;flex:none}
+.thumbs canvas{height:90px;flex:none;border:4px solid transparent;cursor:pointer}.thumbs canvas.on{border-color:#ff4f87}
+.results{flex:1;min-height:0;width:100%;display:flex;gap:24px;justify-content:center;align-items:center}
+.results>*{max-height:100%;min-width:0;object-fit:contain}.results img{max-width:36%;border-radius:14px}
+@media(orientation:portrait){.shoot{grid-template-columns:1fr;grid-template-rows:2fr 3fr auto}.shoot>canvas{grid-row:auto}.results{flex-direction:column}.results img{max-width:100%;max-height:35%}}
 #print{display:none}
 @page{size:A4 portrait;margin:0}
 @media print{header,main{display:none}body{background:#fff;height:auto;display:block}#print{display:block;width:210mm;height:296mm}}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gifshot/0.3.2/gifshot.min.js"></script>
 </head>
 <body>
-<header><span id="logo">muda<b>studio</b></span></header>
+
 <main id="app"></main>
 <img id="print" alt="">
 <script>
@@ -55,7 +66,8 @@ const BOOTH_URL='https://muda-studio.vercel.app/'; // alamat online untuk QR
 const PIN='1234';      // PIN admin
 
 const $=s=>document.querySelector(s), app=$('#app');
-const show=h=>app.innerHTML=h;
+let scr=0;
+const show=h=>{scr++;app.innerHTML=h};
 const load=src=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src});
 const cv=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
 const cfg=Object.assign({cam:'',mirror:true,sec:3,paper:'100%'},JSON.parse(localStorage.getItem('cfg')||'{}'));
@@ -101,11 +113,26 @@ const stop=()=>{stream&&stream.getTracks().forEach(t=>t.stop());stream=null};
 const openCam=()=>navigator.mediaDevices.getUserMedia({video:{deviceId:cfg.cam?{exact:cfg.cam}:undefined,width:{ideal:1920},height:{ideal:1080}}});
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
+const FILTERS={Asli:'none',Cerah:'brightness(1.15) saturate(1.15)',Lembut:'brightness(1.08) contrast(.92) saturate(1.05)','B&W':'grayscale(1) contrast(1.1)',Retro:'sepia(.55) saturate(1.3)'};
+let filt=[];
+async function live(v){
+  const me=scr,m=await openCam();
+  if(me!==scr){m.getTracks().forEach(t=>t.stop());return}
+  stream=m;v.srcObject=m;v.style.transform=cfg.mirror?'scaleX(-1)':'';
+}
+// 0. welcome
+function welcome(){
+  stop();clearTimeout(timer);
+  show('<div class="welcome"><video autoplay playsinline muted></video><div><h1>muda studio</h1><p>Sentuh layar untuk mulai</p></div></div>');
+  $('.welcome').onclick=home;
+  live($('video')).catch(()=>{});
+}
 // 1. pilih frame
 async function home(){
-  stop();clearTimeout(timer);busy=false;
-  const list=await frames();
-  show('<h1>Sentuh frame pilihanmu</h1><div class="frames"></div>');
+  stop();clearTimeout(timer);timer=setTimeout(welcome,90000);
+  show('<h1>Pilih frame</h1><div class="frames"></div>');
+  const me=scr,list=await frames();
+  if(me!==scr)return;
   for(const f of list){
     const b=document.createElement('button');
     b.innerHTML=`<img src="${f.data}" alt=""><span></span>`;b.lastChild.textContent=f.name;
@@ -113,25 +140,18 @@ async function home(){
     $('.frames').append(b);
   }
 }
-// 2. kamera
-async function camera(){
-  show(`<div class="stage"><video autoplay playsinline muted></video><div id="count"></div></div>
-  <div class="row"><button onclick="home()">Ganti frame</button><button class="go" id="start">Mulai foto (${frame.slots.length}×)</button></div>`);
-  try{stream=await openCam()}catch(e){$('#count').innerHTML='<p style="font-size:22px">Kamera tidak terbuka. Panggil petugas.</p>';return}
-  const v=$('video');v.srcObject=stream;v.style.transform=cfg.mirror?'scaleX(-1)':'';
-  $('#start').onclick=async()=>{
-    $('.row').hidden=true;shots=[];
-    for(const s of frame.slots){
-      for(let t=cfg.sec;t>0;t--){$('#count').textContent=t;await wait(1000)}
-      $('#count').textContent='';
-      const c=cv(v.videoWidth,v.videoHeight),x=c.getContext('2d');
-      if(cfg.mirror){x.translate(c.width,0);x.scale(-1,1)}
-      x.drawImage(v,0,0);shots.push(trimGreen(c));
-      $('.stage').animate([{opacity:0},{opacity:1}],300);await wait(900);
-    }
-    stop();edit();
-  };
+// gambar frame berisi foto yang sudah ada
+function draw(c){
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
+  frame.slots.forEach((s,i)=>{
+    const p=shots[i];if(!p)return;
+    const k=Math.max(s.w/p.width,s.h/p.height);
+    x.save();x.beginPath();x.rect(s.x,s.y,s.w,s.h);x.clip();x.filter=FILTERS[filt[i]||'Asli'];
+    x.drawImage(p,s.x+(s.w-p.width*k)/2,s.y+(s.h-p.height*k)/2,p.width*k,p.height*k);x.restore();
+  });
+  x.drawImage(frame.img,0,0);
 }
+const frameCanvas=()=>`<canvas id="fr" width="${frame.img.width}" height="${frame.img.height}"></canvas>`;
 // potong baris hijau rusak di tepi atas gambar kamera
 function trimGreen(c){
   const d=c.getContext('2d').getImageData(0,0,c.width,c.height*.15|0).data;
@@ -140,53 +160,75 @@ function trimGreen(c){
   if(!y)return c;
   y+=2;const o=cv(c.width,c.height-y);o.getContext('2d').drawImage(c,0,-y);return o;
 }
-// 3. efek dan stiker
-function draw(c){
-  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
-  frame.slots.forEach((s,i)=>{
-    const p=shots[i],k=Math.max(s.w/p.width,s.h/p.height);
-    x.save();x.beginPath();x.rect(s.x,s.y,s.w,s.h);x.clip();x.filter=filter;
-    x.drawImage(p,s.x+(s.w-p.width*k)/2,s.y+(s.h-p.height*k)/2,p.width*k,p.height*k);x.restore();
-  });
-  x.drawImage(frame.img,0,0);
-  x.textAlign='center';x.textBaseline='middle';x.font=c.width*.14+'px sans-serif';x.fillStyle='#000';
-  stickers.forEach(s=>x.fillText(s.t,s.x,s.y));
+// 2. kamera, frame di samping
+async function camera(){
+  stop();clearTimeout(timer);shots=[];filt=[];
+  show(`<div class="shoot">${frameCanvas()}<div class="stage"><video autoplay playsinline muted></video><div id="count"></div></div>
+  <div class="row"><button onclick="home()">Ganti frame</button><button class="go" id="start" disabled>Mulai foto (${frame.slots.length}×)</button></div></div>`);
+  const me=scr,v=$('video'),fr=$('#fr');draw(fr);
+  try{await live(v)}catch(e){$('#count').innerHTML='<p style="font-size:22px">Kamera tidak terbuka. Panggil petugas.</p>';return}
+  if(me!==scr)return;
+  $('#start').disabled=false;
+  $('#start').onclick=async()=>{
+    $('.shoot .row').style.visibility='hidden';
+    for(const slot of frame.slots){
+      for(let t=cfg.sec;t>0;t--){$('#count').textContent=t;await wait(1000);if(me!==scr)return}
+      $('#count').textContent='';
+      const c=cv(v.videoWidth,v.videoHeight),x=c.getContext('2d');
+      if(cfg.mirror){x.translate(c.width,0);x.scale(-1,1)}
+      x.drawImage(v,0,0);shots.push(trimGreen(c));draw(fr);
+      v.animate([{opacity:0},{opacity:1}],300);await wait(900);if(me!==scr)return;
+    }
+    stop();edit();
+  };
 }
+function filtered(i,w){
+  const p=shots[i],c=cv(w,w*p.height/p.width|0),x=c.getContext('2d');
+  x.filter=FILTERS[filt[i]||'Asli'];x.drawImage(p,0,0,c.width,c.height);return c;
+}
+// 3. filter per foto
 function edit(){
-  filter='none';stickers=[];
-  const F={Asli:'none',Cerah:'brightness(1.15) saturate(1.15)','B&W':'grayscale(1) contrast(1.1)',Retro:'sepia(.55) saturate(1.3)'};
-  show(`<div class="stage"><canvas width="${frame.img.width}" height="${frame.img.height}"></canvas></div>
-  <div class="row" id="fx"></div><div class="row" id="st"></div>
-  <div class="row"><button onclick="camera()">Foto ulang</button><button class="go" id="done">Selesai</button></div>`);
-  const c=$('canvas'),redraw=()=>draw(c);
-  const add=(box,label,fn)=>{const b=document.createElement('button');b.textContent=label;b.onclick=()=>{fn();redraw()};$(box).append(b)};
-  for(const n in F)add('#fx',n,()=>filter=F[n]);
-  ['🎓','💖','✨','👑','🎀'].forEach(t=>add('#st',t,()=>stickers.push({t,x:c.width/2,y:c.height/2})));
-  add('#st','Hapus stiker',()=>stickers=[]);
-  let drag;
-  const pos=e=>{const r=c.getBoundingClientRect(),k=Math.min(r.width/c.width,r.height/c.height);return{x:(e.clientX-r.left-(r.width-c.width*k)/2)/k,y:(e.clientY-r.top-(r.height-c.height*k)/2)/k}};
-  c.onpointerdown=e=>{const p=pos(e);drag=[...stickers].reverse().find(s=>Math.hypot(s.x-p.x,s.y-p.y)<c.width*.1);c.setPointerCapture(e.pointerId)};
-  c.onpointermove=e=>{if(drag){Object.assign(drag,pos(e));redraw()}};
-  c.onpointerup=()=>drag=null;
-  $('#done').onclick=()=>{if(!busy){busy=true;finish(c.toDataURL('image/jpeg',.92))}};
-  redraw();
+  let n=0;
+  show(`<div class="stage" id="big"></div><div class="row" id="fx"></div><div class="thumbs"></div>
+  <div class="row"><button onclick="camera()">Foto ulang</button><button class="go" id="next">Lanjut</button></div>`);
+  const paint=()=>{
+    $('#big').replaceChildren(filtered(n,Math.min(1280,shots[n].width)));
+    $('.thumbs').replaceChildren(...shots.map((p,i)=>{const t=filtered(i,160);t.className=i===n?'on':'';t.onclick=()=>{n=i;paint()};return t}));
+    document.querySelectorAll('#fx button').forEach(b=>b.className=b.textContent===(filt[n]||'Asli')?'go':'');
+  };
+  for(const name in FILTERS){const b=document.createElement('button');b.textContent=name;b.onclick=()=>{filt[n]=name;paint()};$('#fx').append(b)}
+  $('#next').onclick=finish;
+  paint();
 }
-// 4. simpan + QR
-async function finish(photo){
+const makeGif=()=>new Promise(ok=>{
+  const list=shots.map((p,i)=>filtered(i,480));
+  gifshot.createGIF({images:list.map(c=>c.toDataURL()),gifWidth:480,gifHeight:list[0].height,interval:.5},r=>ok(r.error?'':r.image));
+});
+// 4. hasil: foto, GIF, QR, cetak
+async function finish(){
   const id='MUDA-'+crypto.randomUUID().slice(0,8).toUpperCase();
-  const api=cfg.api||SCRIPT_URL;
-  const rec={id,time:Date.now(),photo,online:false};
-  show('<h1>Menyimpan fotomu…</h1>');
-  await db('sessions','put',rec);bc.postMessage('new');
+  const c=cv(frame.img.width,frame.img.height);draw(c);
+  const photo=c.toDataURL('image/jpeg',.92),api=cfg.api||SCRIPT_URL;
+  const takes=shots.map((p,i)=>filtered(i,p.width).toDataURL('image/jpeg',.88));
+  show(`<h1>Enjoy Your Moment</h1><div class="results"><img src="${photo}" alt="Hasil berframe"><img id="gif" alt="Membuat GIF…"><div><div id="qr">Menyimpan…</div><p>${id}</p></div></div>
+  <div class="row"><button id="ask">Minta cetak</button><button class="go" onclick="welcome()">Selesai</button></div>`);
+  const me=scr,rec={id,time:Date.now(),photo,online:false};
+  const save=async()=>{await db('sessions','put',rec);bc.postMessage('new')};
+  $('#ask').onclick=()=>{rec.printReq=true;save();$('#ask').textContent='Permintaan cetak terkirim';$('#ask').disabled=true};
+  await save();
+  rec.gif=await makeGif();
+  if(me===scr&&rec.gif)$('#gif').src=rec.gif;
   try{
-    const r=await (await fetch(api||'x:',{method:'POST',body:JSON.stringify({sessionId:id,layout:frame.slots.length+' foto',frameName:frame.name,framedBase64:photo,takesBase64:shots.map(s=>s.toDataURL('image/jpeg',.88))})})).json();
-    rec.online=r.status==='ok';await db('sessions','put',rec);
+    const r=await (await fetch(api||'x:',{method:'POST',body:JSON.stringify({sessionId:id,layout:takes.length+' foto',frameName:frame.name,framedBase64:photo,gifBase64:rec.gif,takesBase64:takes})})).json();
+    rec.online=r.status==='ok';
   }catch(e){}
-  show(`<h1>${rec.online?'Scan untuk unduh fotomu':'Foto tersimpan. Minta ke petugas'}</h1>
-  <div class="stage"><img class="result" src="${photo}" alt="Hasil foto"></div>
-  ${rec.online?'<div id="qr"></div>':''}<p>Kode: ${id}</p><button class="go" onclick="home()">Selesai</button>`);
-  if(rec.online)new QRCode($('#qr'),{text:(location.protocol==='file:'?BOOTH_URL:location.origin+location.pathname)+'?session='+id+'&api='+encodeURIComponent(api),width:220,height:220,correctLevel:QRCode.CorrectLevel.M});
-  timer=setTimeout(home,60000);
+  await save();
+  if(me!==scr)return;
+  if(rec.online){
+    $('#qr').textContent='';
+    new QRCode($('#qr'),{text:(location.protocol==='file:'?BOOTH_URL:location.origin+location.pathname)+'?session='+id+'&api='+encodeURIComponent(api),width:220,height:220,correctLevel:QRCode.CorrectLevel.M});
+  }else $('#qr').textContent='QR belum tersedia. Minta fotomu ke petugas.';
+  timer=setTimeout(welcome,90000);
 }
 // halaman unduh (dibuka dari HP)
 const validApi=u=>/^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/.test(u);
@@ -198,7 +240,7 @@ async function download(id){
     const r=await (await fetch(api+'?session='+encodeURIComponent(id))).json();
     if(r.status!=='ok')return show('<h1>Foto belum ditemukan. Muat ulang sebentar lagi.</h1>');
     const gid=u=>encodeURIComponent((String(u).match(/id=([^&]+)/)||[])[1]||'');
-    show('<div class="list">'+[r.framedUrl,...r.takeUrls].map((u,i)=>`<p><img style="max-width:100%" src="https://drive.google.com/thumbnail?id=${gid(u)}&sz=w1600" alt=""></p><p style="margin:16px 0 32px"><a class="btn go" href="https://drive.google.com/uc?export=download&id=${gid(u)}">Unduh ${i?'foto '+i:'dengan frame'}</a></p>`).join('')+'</div>');
+    show('<div class="list">'+(r.gifUrl?`<p><img style="max-width:100%" src="https://lh3.googleusercontent.com/d/${gid(r.gifUrl)}" alt="Animasi GIF"></p><p style="margin:16px 0 32px"><a class="btn go" href="https://drive.google.com/uc?export=download&id=${gid(r.gifUrl)}">Unduh GIF</a></p>`:'')+[r.framedUrl,...r.takeUrls].map((u,i)=>`<p><img style="max-width:100%" src="https://drive.google.com/thumbnail?id=${gid(u)}&sz=w1600" alt=""></p><p style="margin:16px 0 32px"><a class="btn go" href="https://drive.google.com/uc?export=download&id=${gid(u)}">Unduh ${i?'foto '+i:'dengan frame'}</a></p>`).join('')+'</div>');
   }catch(e){show('<h1>Gagal tersambung. Cek internet lalu muat ulang.</h1>')}
 }
 // admin
@@ -211,10 +253,10 @@ async function admin(tab='hasil'){
   const card=(src,text,actions)=>{const d=document.createElement('div');d.className='card';d.innerHTML=`<img src="${src}" alt=""><span></span>`;d.children[1].textContent=text;actions.forEach(([l,fn])=>{const b=document.createElement('button');b.textContent=l;b.onclick=fn;d.append(b)});$('.grid').append(d)};
   const del=(store,id)=>async()=>{if(confirm('Hapus dari komputer ini?')){await db(store,'delete',id);admin(tab)}};
   if(tab==='hasil'){
-    const list=(await db('sessions','getAll')).sort((a,b)=>b.time-a.time);
+    const list=(await db('sessions','getAll')).sort((a,b)=>!!b.printReq-!!a.printReq||b.time-a.time);
     if(!list.some(r=>r.photo===picked))picked=list[0]&&list[0].photo;
     P.innerHTML=`<div class="work"><div class="grid"></div><div><div class="row"><button data-s="2R">2R</button><button data-s="4R">4R</button></div><p id="info" style="margin-top:10px"></p><div id="sheet-a4"></div><div class="row"><button id="all">Isi semua</button><button id="none">Kosongkan</button><button id="pdf">Unduh PDF</button><button class="go" id="prn">Cetak</button></div></div></div>`;
-    list.forEach(r=>{card(r.photo,r.id+(r.online?'':' (belum online)'),[['Pilih',async()=>{picked=r.photo;admin('hasil')}],['Hapus',del('sessions',r.id)]]);if(r.photo===picked)$('.grid').lastChild.classList.add('on')});
+    list.forEach(r=>{card(r.photo,r.id+(r.printReq?' · MINTA CETAK':'')+(r.online?'':' (belum online)'),[['Pilih',async()=>{picked=r.photo;admin('hasil')}],['Hapus',del('sessions',r.id)]]);if(r.photo===picked)$('.grid').lastChild.classList.add('on')});
     await sheet();
   }else if(tab==='frame'){
     P.innerHTML='<label class="btn go">Tambah frame PNG<input type="file" accept="image/png" id="up" hidden></label><div class="grid"></div>';
@@ -260,7 +302,7 @@ async function sheet(){
   document.querySelectorAll('[data-s]').forEach(b=>{b.className=b.dataset.s===size?'go':'';b.onclick=()=>{size=b.dataset.s;sheet()}});
   $('#all').onclick=()=>{cells=geo.map(()=>picked);sheet()};
   $('#none').onclick=()=>{cells=geo.map(()=>null);sheet()};
-  $('#prn').onclick=async()=>{const data=await render();if(data){const p=$('#print');p.src=data;await p.decode();print()}};
+  $('#prn').onclick=async()=>{const data=await render();if(data){const p=$('#print');p.src=data;await p.decode();print();for(const r of await db('sessions','getAll'))if(r.printReq&&cells.includes(r.photo)){r.printReq=false;await db('sessions','put',r)}admin('hasil')}};
   $('#pdf').onclick=async()=>{const data=await render();if(data){const d=new jspdf.jsPDF({unit:'mm',format:'a4'});d.addImage(data,'JPEG',0,0,210,297);d.save('cetak-'+size+'.pdf')}};
 }
 async function render(){
@@ -283,7 +325,7 @@ bc.onmessage=()=>{if(isAdmin&&current==='hasil')admin('hasil')};
 addEventListener('storage',e=>{if(e.key==='cfg')Object.assign(cfg,JSON.parse(e.newValue))});
 
 const sid=new URLSearchParams(location.search).get('session');
-sid?download(sid):!isAdmin?home():prompt('PIN admin')===PIN?admin():show('<h1>PIN salah. Muat ulang halaman.</h1>');
+sid?download(sid):!isAdmin?welcome():prompt('PIN admin')===PIN?admin():show('<h1>PIN salah. Muat ulang halaman.</h1>');
 </script>
 </body>
 </html>
