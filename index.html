@@ -51,6 +51,15 @@ canvas{touch-action:none}
 #print{display:none}
 @page{size:A4 portrait;margin:0}
 @media print{header,main{display:none}body{background:#fff;height:auto;display:block}#print{display:block;width:210mm;height:296mm}}
+#qr img{
+  width:min(45vh,380px);
+  height:auto;
+  max-width:none;
+  max-height:none;
+  border-radius:0;
+  image-rendering:pixelated;
+}
+.results>div{flex:none}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gifshot/0.3.2/gifshot.min.js"></script>
