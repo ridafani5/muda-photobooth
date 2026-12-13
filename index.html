@@ -48,18 +48,10 @@ canvas{touch-action:none}
 .results{flex:1;min-height:0;width:100%;display:flex;gap:24px;justify-content:center;align-items:center}
 .results>*{max-height:100%;min-width:0;object-fit:contain}.results img{max-width:36%;border-radius:14px}
 @media(orientation:portrait){.shoot{grid-template-columns:1fr;grid-template-rows:2fr 3fr auto}.shoot>canvas{grid-row:auto}.results{flex-direction:column}.results img{max-width:100%;max-height:35%}}
+#qr img{width:min(45vh,380px);height:auto;max-width:none;max-height:none;border-radius:0;image-rendering:pixelated}.results>div{flex:none}
 #print{display:none}
 @page{size:A4 portrait;margin:0}
 @media print{header,main{display:none}body{background:#fff;height:auto;display:block}#print{display:block;width:210mm;height:296mm}}
-#qr img{
-  width:min(45vh,380px);
-  height:auto;
-  max-width:none;
-  max-height:none;
-  border-radius:0;
-  image-rendering:pixelated;
-}
-.results>div{flex:none}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gifshot/0.3.2/gifshot.min.js"></script>
@@ -70,8 +62,8 @@ canvas{touch-action:none}
 <img id="print" alt="">
 <script>
 // URL database bisa diisi dari menu Admin
-const SCRIPT_URL='';   // URL Google Apps Script (…/exec)
-const BOOTH_URL='https://muda-studio.vercel.app/'; // alamat online untuk QR
+const SCRIPT_URL='https://script.google.com/macros/s/AKfycbygrt4w933gIuiAj0Qo2wCahdm8L0_u1umLUshz_MgGWeZciGCzi5Ce-fg8UT-RFhdjWg/exec';   // URL Google Apps Script (…/exec)
+const BOOTH_URL='https://muda-photobooth.vercel.app/'; // alamat online untuk QR
 const PIN='1234';      // PIN admin
 
 const $=s=>document.querySelector(s), app=$('#app');
@@ -129,6 +121,29 @@ async function live(v){
   if(me!==scr){m.getTracks().forEach(t=>t.stop());return}
   stream=m;v.srcObject=m;v.style.transform=cfg.mirror?'scaleX(-1)':'';
 }
+// frame online: disimpan lewat Apps Script supaya sama di semua perangkat
+const API=()=>cfg.api||SCRIPT_URL;
+const getApi=async q=>(await fetch(API()+q)).json();
+const postApi=async body=>(await fetch(API(),{method:'POST',body:JSON.stringify({...body,key:cfg.key})})).json();
+async function syncFrames(){
+  if(!validApi(API()))return;
+  const r=await getApi('?action=frames');
+  if(r.status!=='ok')return;
+  const local=await db('frames','getAll');
+  for(const f of local)if(f.remote&&!r.frames.some(x=>x.id===f.id))await db('frames','delete',f.id);
+  for(const x of r.frames)if(!local.some(f=>f.id===x.id)){
+    const one=await getApi('?action=frame&id='+encodeURIComponent(x.id));
+    if(one.status==='ok')await db('frames','put',{id:x.id,name:x.name,data:one.data,remote:true});
+  }
+}
+async function publish(f){
+  try{
+    const r=await postApi({action:'addFrame',id:f.id,name:f.name,data:f.data});
+    if(r.status!=='ok')throw 0;
+    await db('frames','put',{...f,remote:true});
+  }catch(e){alert('Frame belum online. Cek URL, kunci admin, dan versi Apps Script di menu Database.')}
+  admin('frame');
+}
 // 0. welcome
 function welcome(){
   stop();clearTimeout(timer);
@@ -140,7 +155,11 @@ function welcome(){
 async function home(){
   stop();clearTimeout(timer);timer=setTimeout(welcome,90000);
   show('<h1>Pilih frame</h1><div class="frames"></div>');
-  const me=scr,list=await frames();
+  const me=scr;
+  $('.frames').textContent='Memuat frame…';
+  await syncFrames().catch(()=>{});
+  const list=await frames();
+  if(me===scr)$('.frames').textContent='';
   if(me!==scr)return;
   for(const f of list){
     const b=document.createElement('button');
@@ -269,8 +288,14 @@ async function admin(tab='hasil'){
     await sheet();
   }else if(tab==='frame'){
     P.innerHTML='<label class="btn go">Tambah frame PNG<input type="file" accept="image/png" id="up" hidden></label><div class="grid"></div>';
-    $('#up').onchange=e=>{const f=e.target.files[0],r=new FileReader();r.onload=async()=>{if(!(await readFrame(r.result)).slots.length)return alert('Tidak ada area hijau/transparan di frame ini');await db('frames','put',{id:Date.now()+'',name:f.name.replace(/\.png$/i,''),data:r.result});admin('frame')};f&&r.readAsDataURL(f)};
-    (await db('frames','getAll')).forEach(f=>card(f.data,f.name,[['Hapus',del('frames',f.id)]]));
+    $('#up').onchange=e=>{const f=e.target.files[0],r=new FileReader();r.onload=async()=>{if(!(await readFrame(r.result)).slots.length)return alert('Tidak ada area hijau/transparan di frame ini');const rec={id:Date.now()+'',name:f.name.replace(/\.png$/i,''),data:r.result};await db('frames','put',rec);publish(rec)};f&&r.readAsDataURL(f)};
+    const me=scr;await syncFrames().catch(()=>{});
+    const list=await db('frames','getAll');if(me!==scr)return;
+    list.forEach(f=>card(f.data,f.name+(f.remote?' (online)':' (hanya di perangkat ini)'),[...(f.remote?[]:[['Unggah online',()=>publish(f)]]),['Hapus',async()=>{
+      if(!confirm('Hapus frame ini?'))return;
+      if(f.remote){const r=await postApi({action:'delFrame',id:f.id}).catch(()=>({}));if(r.status!=='ok')return alert('Gagal menghapus. Cek kunci admin.')}
+      await db('frames','delete',f.id);admin('frame');
+    }]]));
   }else if(tab==='kamera'){
     try{stream=await openCam()}catch(e){cfg.cam='';try{stream=await openCam()}catch(e){}}
     const cams=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
@@ -279,11 +304,11 @@ async function admin(tab='hasil'){
     $('video').srcObject=stream;
     document.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{const k=el.dataset.k,v=el.value;cfg[k]=k==='sec'?+v:k==='mirror'?v==='true':v;saveCfg();if(k==='cam')admin('kamera')});
   }else{
-    P.innerHTML='<label class="field">URL Apps Script Web App (berakhiran /exec)<input id="api"></label><label class="field">Link Google Sheet database<input id="sheet"></label><div class="row" style="justify-content:flex-start"><button class="go" id="test">Simpan & tes koneksi</button><a class="btn" id="open" target="_blank" rel="noopener">Buka database</a></div><p id="stat" style="margin-top:16px"></p>';
-    $('#api').value=cfg.api||SCRIPT_URL;$('#sheet').value=cfg.sheet||'';
+    P.innerHTML='<label class="field">URL Apps Script Web App (berakhiran /exec)<input id="api"></label><label class="field">Link Google Sheet database<input id="sheet"></label><label class="field">Kunci admin (sama dengan ADMIN_KEY di Apps Script)<input id="key" type="password"></label><div class="row" style="justify-content:flex-start"><button class="go" id="test">Simpan & tes koneksi</button><a class="btn" id="open" target="_blank" rel="noopener">Buka database</a></div><p id="stat" style="margin-top:16px"></p>';
+    $('#api').value=cfg.api||SCRIPT_URL;$('#sheet').value=cfg.sheet||'';$('#key').value=cfg.key||'';
     const link=()=>{$('#open').hidden=!/^https:\/\/docs\.google\.com\//.test(cfg.sheet);$('#open').href=cfg.sheet||'#'};link();
     $('#test').onclick=async()=>{
-      cfg.api=$('#api').value.trim();cfg.sheet=$('#sheet').value.trim();saveCfg();link();
+      cfg.api=$('#api').value.trim();cfg.sheet=$('#sheet').value.trim();cfg.key=$('#key').value;saveCfg();link();
       $('#stat').textContent='Mengetes…';
       try{if(!validApi(cfg.api))throw 0;const r=await (await fetch(cfg.api+'?session=tes')).json();$('#stat').textContent=r.status?'Tersambung ke database.':'Balasan tidak dikenali.'}
       catch(e){$('#stat').textContent='Gagal. Pastikan URL benar dan akses deploy diatur ke "Anyone".'}
