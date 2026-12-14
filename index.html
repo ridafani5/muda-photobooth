@@ -62,7 +62,7 @@ canvas{touch-action:none}
 <img id="print" alt="">
 <script>
 // URL database bisa diisi dari menu Admin
-const SCRIPT_URL='https://script.google.com/macros/s/AKfycbygrt4w933gIuiAj0Qo2wCahdm8L0_u1umLUshz_MgGWeZciGCzi5Ce-fg8UT-RFhdjWg/exec';   // URL Google Apps Script (…/exec)
+const SCRIPT_URL='https://script.google.com/macros/s/AKfycbwTNuGg9tsesyDrz-G7qJCWsiwItyd2Xas3PXtUDQXgfHvcSjZ0uUGruxDTB9_aUOUbNg/exec';   // URL Google Apps Script (…/exec)
 const BOOTH_URL='https://muda-photobooth.vercel.app/'; // alamat online untuk QR
 const PIN='1234';      // PIN admin
 
@@ -143,6 +143,19 @@ async function publish(f){
     await db('frames','put',{...f,remote:true});
   }catch(e){alert('Frame belum online. Cek URL, kunci admin, dan versi Apps Script di menu Database.')}
   admin('frame');
+}
+// ambil hasil foto dari database (30 terbaru)
+async function syncSessions(){
+  const r=await postApi({action:'listSessions'});
+  if(r.status!=='ok')throw 0;
+  const have=new Set((await db('sessions','getAll')).map(x=>x.id));
+  let added=0;
+  for(const x of r.sessions.reverse()){
+    if(have.has(x.id))continue;
+    const p=await postApi({action:'getPhoto',id:x.id}).catch(()=>({}));
+    if(p.status==='ok'){await db('sessions','put',{id:x.id,time:x.time,photo:p.data,online:true});added++}
+  }
+  return added;
 }
 // 0. welcome
 function welcome(){
@@ -281,11 +294,13 @@ async function admin(tab='hasil'){
   const card=(src,text,actions)=>{const d=document.createElement('div');d.className='card';d.innerHTML=`<img src="${src}" alt=""><span></span>`;d.children[1].textContent=text;actions.forEach(([l,fn])=>{const b=document.createElement('button');b.textContent=l;b.onclick=fn;d.append(b)});$('.grid').append(d)};
   const del=(store,id)=>async()=>{if(confirm('Hapus dari komputer ini?')){await db(store,'delete',id);admin(tab)}};
   if(tab==='hasil'){
-    const list=(await db('sessions','getAll')).sort((a,b)=>!!b.printReq-!!a.printReq||b.time-a.time);
+    const list=(await db('sessions','getAll')).filter(r=>!r.hidden).sort((a,b)=>!!b.printReq-!!a.printReq||b.time-a.time);
     if(!list.some(r=>r.photo===picked))picked=list[0]&&list[0].photo;
     P.innerHTML=`<div class="work"><div class="grid"></div><div><div class="row"><button data-s="2R">2R</button><button data-s="4R">4R</button></div><p id="info" style="margin-top:10px"></p><div id="sheet-a4"></div><div class="row"><button id="all">Isi semua</button><button id="none">Kosongkan</button><button id="pdf">Unduh PDF</button><button class="go" id="prn">Cetak</button></div></div></div>`;
-    list.forEach(r=>{card(r.photo,r.id+(r.printReq?' · MINTA CETAK':'')+(r.online?'':' (belum online)'),[['Pilih',async()=>{picked=r.photo;admin('hasil')}],['Hapus',del('sessions',r.id)]]);if(r.photo===picked)$('.grid').lastChild.classList.add('on')});
+    list.forEach(r=>{card(r.photo,r.id+(r.printReq?' · MINTA CETAK':'')+(r.online?'':' (belum online)'),[['Pilih',async()=>{picked=r.photo;admin('hasil')}],['Hapus',async()=>{if(confirm('Sembunyikan dari daftar ini?')){await db('sessions','put',{...r,hidden:true});admin('hasil')}}]]);if(r.photo===picked)$('.grid').lastChild.classList.add('on')});
     await sheet();
+    const me=scr,note=document.createElement('p');note.textContent='Mengambil dari database…';P.prepend(note);
+    syncSessions().then(n=>{if(me!==scr)return;if(n)admin('hasil');else note.textContent='Sudah sesuai database.'}).catch(()=>{note.textContent='Gagal mengambil dari database. Cek kunci admin dan versi Apps Script.'});
   }else if(tab==='frame'){
     P.innerHTML='<label class="btn go">Tambah frame PNG<input type="file" accept="image/png" id="up" hidden></label><div class="grid"></div>';
     $('#up').onchange=e=>{const f=e.target.files[0],r=new FileReader();r.onload=async()=>{if(!(await readFrame(r.result)).slots.length)return alert('Tidak ada area hijau/transparan di frame ini');const rec={id:Date.now()+'',name:f.name.replace(/\.png$/i,''),data:r.result};await db('frames','put',rec);publish(rec)};f&&r.readAsDataURL(f)};
