@@ -71,7 +71,7 @@ let scr=0;
 const show=h=>{scr++;app.innerHTML=h};
 const load=src=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src});
 const cv=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
-const cfg=Object.assign({cam:'',res:'1080',adj:{},mirror:true,sec:3,paper:'100%'},JSON.parse(localStorage.getItem('cfg')||'{}'));
+const cfg=Object.assign({cam:'',flip:false,res:'1080',adj:{},mirror:true,sec:3,paper:'100%'},JSON.parse(localStorage.getItem('cfg')||'{}'));
 const saveCfg=()=>localStorage.setItem('cfg',JSON.stringify(cfg));
 
 // database lokal di komputer booth
@@ -112,9 +112,12 @@ const frames=async()=>{const f=await db('frames','getAll');return f.length?f:[de
 let stream,frame,shots,filter,stickers,busy,timer;
 const stop=()=>{stream&&stream.getTracks().forEach(t=>t.stop());stream=null};
 const RES={'720':[1280,720],'1080':[1920,1080],'2160':[3840,2160]};
+let facing=null; // kamera depan/belakang di HP
+const mirrored=()=>cfg.mirror&&facing!=='environment';
+const view=()=>(mirrored()?'scaleX(-1) ':'')+(cfg.flip?'rotate(180deg)':'');
 const openCam=async()=>{
   const [w,h]=RES[cfg.res]||RES['1080'];
-  const m=await navigator.mediaDevices.getUserMedia({video:{deviceId:cfg.cam?{exact:cfg.cam}:undefined,width:{ideal:w},height:{ideal:h}}});
+  const m=await navigator.mediaDevices.getUserMedia({video:{...(facing?{facingMode:facing}:{deviceId:cfg.cam?{exact:cfg.cam}:undefined}),width:{ideal:w},height:{ideal:h}}});
   for(const [k,v] of Object.entries(cfg.adj||{}))await m.getVideoTracks()[0].applyConstraints({advanced:[{[k]:v}]}).catch(()=>{});
   return m;
 };
@@ -125,7 +128,7 @@ let filt=[];
 async function live(v){
   const me=scr,m=await openCam();
   if(me!==scr){m.getTracks().forEach(t=>t.stop());return}
-  stream=m;v.srcObject=m;v.style.transform=cfg.mirror?'scaleX(-1)':'';
+  stream=m;v.srcObject=m;v.style.transform=view();
 }
 // frame online: disimpan lewat Apps Script supaya sama di semua perangkat
 const API=()=>cfg.api||SCRIPT_URL;
@@ -216,14 +219,23 @@ async function camera(){
   try{await live(v)}catch(e){$('#count').innerHTML='<p style="font-size:22px">Kamera tidak terbuka. Panggil petugas.</p>';return}
   if(me!==scr)return;
   $('#start').disabled=false;
+  const cams=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+  if(me!==scr)return;
+  if(navigator.maxTouchPoints>0&&cams.length>1){
+    const b=document.createElement('button');b.textContent='Balik kamera';
+    b.onclick=async()=>{b.disabled=$('#start').disabled=true;facing=facing==='environment'?'user':'environment';stop();await live(v).catch(()=>{});b.disabled=$('#start').disabled=false};
+    $('.shoot .row').append(b);
+  }
   $('#start').onclick=async()=>{
     $('.shoot .row').style.visibility='hidden';
     for(const slot of frame.slots){
       for(let t=cfg.sec;t>0;t--){$('#count').textContent=t;await wait(1000);if(me!==scr)return}
       $('#count').textContent='';
       const c=cv(v.videoWidth,v.videoHeight),x=c.getContext('2d');
-      if(cfg.mirror){x.translate(c.width,0);x.scale(-1,1)}
-      x.drawImage(v,0,0);shots.push(trimGreen(c));draw(fr);
+      x.drawImage(v,0,0);
+      const raw=trimGreen(c),o=cv(raw.width,raw.height),y=o.getContext('2d');
+      y.translate(o.width/2,o.height/2);if(mirrored())y.scale(-1,1);if(cfg.flip)y.rotate(Math.PI);
+      y.drawImage(raw,-o.width/2,-o.height/2);shots.push(o);draw(fr);
       v.animate([{opacity:0},{opacity:1}],300);await wait(900);if(me!==scr)return;
     }
     stop();edit();
@@ -321,8 +333,8 @@ async function admin(tab='hasil'){
     try{stream=await openCam()}catch(e){cfg.cam='';try{stream=await openCam()}catch(e){}}
     const cams=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
     const sel=(k,label,opts)=>`<label class="field">${label}<select data-k="${k}">${opts.map(([v,t])=>`<option value="${v}" ${v===String(cfg[k])?'selected':''}>${t}</option>`).join('')}</select></label>`;
-    P.innerHTML=sel('cam','Sumber foto',[['','Kamera bawaan'],...cams.map(d=>[d.deviceId,d.label])])+sel('res','Resolusi',[['720','720p'],['1080','1080p'],['2160','4K']])+'<div class="row" style="justify-content:flex-start;margin-bottom:14px"><button id="scan">Deteksi ulang kamera USB</button><button id="reset">Reset pengaturan gambar</button></div><p id="camstat" style="margin-bottom:10px"></p><video autoplay playsinline muted></video><div id="adj"></div><details style="margin:14px 0"><summary>Cara sambungkan Sony ZV lewat USB</summary><p>1. Update firmware kamera.<br>2. Set mode video, atur fokus dan eksposur di kamera.<br>3. Aktifkan menu USB Streaming, lalu colok kabel USB data.<br>4. Klik Deteksi ulang, pilih kamera Sony di Sumber foto.<br>Jika tidak ada menu USB Streaming, pasang Imaging Edge Webcam dan set USB Connection ke PC Remote.</p></details>'+sel('sec','Hitung mundur',[['3','3 detik'],['5','5 detik'],['10','10 detik']])+sel('mirror','Cermin',[['true','Aktif'],['false','Mati']]);
-    $('video').srcObject=stream;
+    P.innerHTML=sel('cam','Sumber foto',[['','Kamera bawaan'],...cams.map(d=>[d.deviceId,d.label])])+sel('res','Resolusi',[['720','720p'],['1080','1080p'],['2160','4K']])+'<div class="row" style="justify-content:flex-start;margin-bottom:14px"><button id="scan">Deteksi ulang kamera USB</button><button id="reset">Reset pengaturan gambar</button></div><p id="camstat" style="margin-bottom:10px"></p><video autoplay playsinline muted></video><div id="adj"></div><details style="margin:14px 0"><summary>Cara sambungkan Sony ZV lewat USB</summary><p>1. Update firmware kamera.<br>2. Set mode video, atur fokus dan eksposur di kamera.<br>3. Aktifkan menu USB Streaming, lalu colok kabel USB data.<br>4. Klik Deteksi ulang, pilih kamera Sony di Sumber foto.<br>Jika tidak ada menu USB Streaming, pasang Imaging Edge Webcam dan set USB Connection ke PC Remote.</p></details>'+sel('sec','Hitung mundur',[['3','3 detik'],['5','5 detik'],['10','10 detik']])+sel('mirror','Cermin (kiri-kanan)',[['true','Aktif'],['false','Mati']])+sel('flip','Balik atas-bawah',[['false','Normal'],['true','Putar 180°']]);
+    $('video').srcObject=stream;$('video').style.transform=view();
     $('#scan').onclick=()=>admin('kamera');
     $('#reset').onclick=()=>{cfg.adj={};saveCfg();admin('kamera')};
     const track=stream&&stream.getVideoTracks()[0];
@@ -338,7 +350,7 @@ async function admin(tab='hasil'){
       }
       if(!$('#adj').children.length)$('#adj').textContent='Kamera ini tidak membuka pengaturan gambar ke browser. Atur langsung di kameranya.';
     }
-    document.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{const k=el.dataset.k,v=el.value;cfg[k]=k==='sec'?+v:k==='mirror'?v==='true':v;saveCfg();if(k==='cam'||k==='res'){if(k==='cam')cfg.adj={};saveCfg();admin('kamera')}});
+    document.querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{const k=el.dataset.k,v=el.value;cfg[k]=k==='sec'?+v:k==='mirror'||k==='flip'?v==='true':v;saveCfg();if(k==='mirror'||k==='flip')$('video').style.transform=view();if(k==='cam'||k==='res'){if(k==='cam')cfg.adj={};saveCfg();admin('kamera')}});
   }else{
     P.innerHTML='<label class="field">URL Apps Script Web App (berakhiran /exec)<input id="api"></label><label class="field">Link Google Sheet database<input id="sheet"></label><label class="field">Kunci admin (sama dengan ADMIN_KEY di Apps Script)<input id="key" type="password"></label><div class="row" style="justify-content:flex-start"><button class="go" id="test">Simpan & tes koneksi</button><a class="btn" id="open" target="_blank" rel="noopener">Buka database</a></div><p id="stat" style="margin-top:16px"></p>';
     $('#api').value=cfg.api||SCRIPT_URL;$('#sheet').value=cfg.sheet||'';$('#key').value=cfg.key||'';
